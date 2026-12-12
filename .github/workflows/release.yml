@@ -1,0 +1,108 @@
+name: Release
+
+# Push a tag like v0.1.0 to build every platform/target and publish a GitHub release
+# containing the complete addon. Running it manually builds the same zip as a workflow
+# artifact, without creating a release.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: ${{ matrix.name }} (${{ matrix.target }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: true
+      matrix:
+        target: [template_debug, template_release]
+        name: [Linux, Windows, macOS]
+        include:
+          - name: Linux
+            os: ubuntu-22.04
+            platform: linux
+            arch: x86_64
+          - name: Windows
+            os: windows-latest
+            platform: windows
+            arch: x86_64
+          - name: macOS
+            os: macos-latest
+            platform: macos
+            arch: universal
+
+    env:
+      SCONS_CACHE: ${{ github.workspace }}/.scons-cache
+
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          submodules: recursive
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Install build dependencies
+        run: pip install -r requirements.txt
+
+      - name: SCons cache
+        uses: actions/cache@v4
+        with:
+          path: .scons-cache
+          key: scons-${{ matrix.platform }}-${{ matrix.target }}-${{ github.sha }}
+          restore-keys: scons-${{ matrix.platform }}-${{ matrix.target }}-
+
+      - name: Build
+        run: scons platform=${{ matrix.platform }} arch=${{ matrix.arch }} target=${{ matrix.target }} -j4
+
+      # Every job uploads the full addon folder; the package job merges them, so the
+      # non-binary files come from the same build script as the libraries.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: addon-${{ matrix.platform }}-${{ matrix.target }}
+          path: addon/gdimgui
+          retention-days: 1
+
+  package:
+    name: Package addon
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Merge build outputs
+        uses: actions/download-artifact@v4
+        with:
+          pattern: addon-*
+          merge-multiple: true
+          path: addons/gdimgui
+
+      - name: Create zip
+        id: zip
+        run: |
+          # Windows import libraries / debug symbols are not needed by Godot
+          find addons/gdimgui/bin \( -name '*.lib' -o -name '*.exp' -o -name '*.pdb' \) -delete
+          ls -R addons/gdimgui
+
+          version="${GITHUB_REF_NAME}"
+          if [[ "${GITHUB_REF_TYPE}" != "tag" ]]; then version="dev-${GITHUB_SHA::7}"; fi
+          zip_name="gdimgui-${version}.zip"
+          # The zip contains addons/gdimgui/..., so it can be extracted straight into a Godot project.
+          zip -r "${zip_name}" addons
+          echo "name=${zip_name}" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gdimgui-addon
+          path: ${{ steps.zip.outputs.name }}
+
+      - name: Publish GitHub release
+        if: github.ref_type == 'tag'
+        uses: softprops/action-gh-release@v2
+        with:
+          files: ${{ steps.zip.outputs.name }}
+          generate_release_notes: true
+          prerelease: ${{ contains(github.ref_name, '-') }}

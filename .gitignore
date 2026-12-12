@@ -1,0 +1,26 @@
+# build output
+/addon/
+/gen/
+*.o
+*.os
+*.obj
+*.lib
+*.exp
+*.pdb
+*.so
+*.dll
+*.dylib
+*.framework
+.sconsign*.dblite
+/compile_commands.json
+
+# python
+__pycache__/
+*.pyc
+.venv/
+
+# editors
+.idea/
+.vscode/
+.vs/
+/build/

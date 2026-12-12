@@ -1,0 +1,9 @@
+[submodule "thirdparty/godot-cpp"]
+	path = thirdparty/godot-cpp
+	url = https://github.com/godotengine/godot-cpp
+[submodule "thirdparty/imgui"]
+	path = thirdparty/imgui
+	url = https://github.com/ocornut/imgui
+[submodule "thirdparty/dear_bindings"]
+	path = thirdparty/dear_bindings
+	url = https://github.com/dearimgui/dear_bindings
