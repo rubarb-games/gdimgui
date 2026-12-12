@@ -1,7 +1,7 @@
 [configuration]
 
 entry_symbol = "ign_init"
-compatibility_minimum = "4.5"
+compatibility_minimum = "@API_VERSION@"
 reloadable = false
 
 [libraries]

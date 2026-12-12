@@ -3,6 +3,8 @@
 #include "ImGuiController.h"
 #include "ImGuiLayer.h"
 #include "common.h"
+#include <godot_cpp/classes/control.hpp>
+#include <godot_cpp/classes/editor_interface.hpp>
 #include <godot_cpp/classes/main_loop.hpp>
 #include <godot_cpp/classes/packed_scene.hpp>
 #include <godot_cpp/classes/resource_loader.hpp>
@@ -24,6 +26,10 @@ void ImGuiGD::_bind_methods()
     ClassDB::bind_method(D_METHOD("_SetScale", "scale"), &ImGuiGD::_SetScale);
     ClassDB::bind_method(D_METHOD("_GetScale"), &ImGuiGD::_GetScale);
     ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "Scale"), "_SetScale", "_GetScale");
+
+    ClassDB::bind_method(D_METHOD("_SetLayer", "layer"), &ImGuiGD::_SetLayer);
+    ClassDB::bind_method(D_METHOD("_GetLayer"), &ImGuiGD::_GetLayer);
+    ADD_PROPERTY(PropertyInfo(Variant::INT, "Layer"), "_SetLayer", "_GetLayer");
 
     ClassDB::bind_method(D_METHOD("AddFont", "font_file", "font_size", "merge", "glyph_ranges"),
                          &ImGuiGD::AddFont,
@@ -50,9 +56,9 @@ bool ImGuiGD::ToolInit()
     if (!Engine::get_singleton()->is_editor_hint())
         return false;
 
-    const Node* plugin = Object::cast_to<Node>(Engine::get_singleton()->get_singleton("ImGuiPlugin"));
-    ERR_FAIL_COND_V(!plugin, false);
-    Window* parent = plugin->get_window();
+    EditorInterface* editor = EditorInterface::get_singleton();
+    ERR_FAIL_COND_V(!editor, false);
+    Window* parent = editor->get_base_control()->get_window();
     ERR_FAIL_COND_V(!parent, false);
 
     if (!parent->get_node_or_null("ImGuiController"))
@@ -152,6 +158,23 @@ real_t ImGuiGD::_GetScale()
     if (ctx)
         return ctx->scale;
     return 1.0f;
+}
+
+void ImGuiGD::_SetLayer(int layer)
+{
+    Context* ctx = ImGui::Godot::GetContext();
+    ERR_FAIL_COND(!ctx);
+    ctx->layerNum = layer;
+    if (ctx->layer)
+        ctx->layer->set_layer(layer);
+}
+
+int ImGuiGD::_GetLayer()
+{
+    Context* ctx = ImGui::Godot::GetContext();
+    if (ctx)
+        return ctx->layerNum;
+    return 128;
 }
 
 PackedInt64Array ImGuiGD::GetFontPtrs()

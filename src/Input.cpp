@@ -1,5 +1,6 @@
 #include "Input.h"
 #include "Context.h"
+#include "ImGuiLayer.h"
 #include "imgui-godot.h"
 
 #include <godot_cpp/classes/display_server.hpp>
@@ -17,6 +18,41 @@
 #include <imgui.h>
 
 using namespace godot;
+
+namespace {
+
+using namespace ImGui::Godot;
+
+// ImGui coordinates of the main viewport's top-left corner (non-zero only with multi-viewports)
+ImVec2 MainViewportPos()
+{
+    ImGuiIO& io = ImGui::GetIO();
+    if (io.ConfigFlags & ImGuiConfigFlags_ViewportsEnable)
+        return ImGui::GetMainViewport()->Pos;
+    return {0, 0};
+}
+
+// Converts a mouse position in screen pixels to ImGui coordinates.
+// Over the main window this accounts for black bars and stretch mode `viewport`; secondary
+// viewport windows are always 1:1 with the screen.
+Vector2 ScreenToImGui(const Vector2i& screenPos)
+{
+    ImGuiIO& io = ImGui::GetIO();
+    ImGuiLayer* layer = GetContext()->layer;
+    Window* mainWindow = layer->get_window();
+
+    if (io.ConfigFlags & ImGuiConfigFlags_ViewportsEnable)
+    {
+        const int32_t windowID = DisplayServer::get_singleton()->get_window_at_screen_position(screenPos);
+        if (windowID != mainWindow->get_window_id())
+            return screenPos;
+    }
+
+    const ImVec2 mainPos = MainViewportPos();
+    return layer->WindowToImGui(screenPos - mainWindow->get_position()) + Vector2(mainPos.x, mainPos.y);
+}
+
+} // namespace
 
 namespace ImGui::Godot {
 
@@ -87,6 +123,9 @@ void Input::UpdateMousePos()
     DisplayServer* DS = DisplayServer::get_singleton();
     Vector2i mousePos = DS->mouse_get_position();
 
+    ImGuiLayer* layer = GetContext()->layer;
+    Window* mainWindow = layer->get_window();
+
     if (io.ConfigFlags & ImGuiConfigFlags_ViewportsEnable)
     {
         if (io.WantSetMousePos)
@@ -97,15 +136,26 @@ void Input::UpdateMousePos()
             {
                 if (DS->window_is_focused(w))
                 {
-                    Vector2i winPos = DS->window_get_position(w);
-                    DS->warp_mouse({(int)io.MousePos.x - winPos.x, (int)io.MousePos.y - winPos.y});
+                    Vector2 target;
+                    if (w == mainWindow->get_window_id())
+                    {
+                        const ImVec2 mainPos = MainViewportPos();
+                        target = layer->ImGuiToWindow({io.MousePos.x - mainPos.x, io.MousePos.y - mainPos.y});
+                    }
+                    else
+                    {
+                        const Vector2i winPos = DS->window_get_position(w);
+                        target = {io.MousePos.x - winPos.x, io.MousePos.y - winPos.y};
+                    }
+                    DS->warp_mouse(Vector2i(target.round()));
                     break;
                 }
             }
         }
         else
         {
-            io.AddMousePosEvent(mousePos.x, mousePos.y);
+            const Vector2 pos = ScreenToImGui(mousePos);
+            io.AddMousePosEvent(pos.x, pos.y);
             ImGuiID viewportID = 0;
             int32_t windowID = DS->get_window_at_screen_position(mousePos);
             if (windowID != -1)
@@ -122,12 +172,12 @@ void Input::UpdateMousePos()
     {
         if (io.WantSetMousePos)
         {
-            godot::Input::get_singleton()->warp_mouse({io.MousePos.x, io.MousePos.y});
+            godot::Input::get_singleton()->warp_mouse(layer->ImGuiToWindow({io.MousePos.x, io.MousePos.y}));
         }
         else
         {
-            Vector2i winPos = GetContext()->layer->get_window()->get_position();
-            io.AddMousePosEvent(mousePos.x - winPos.x, mousePos.y - winPos.y);
+            const Vector2 pos = ScreenToImGui(mousePos);
+            io.AddMousePosEvent(pos.x, pos.y);
         }
     }
 }
@@ -179,14 +229,9 @@ void Input::ProcessSubViewportWidget(const Ref<InputEvent>& evt)
         Ref<InputEvent> vpevt = evt->duplicate();
         if (Ref<InputEventMouse> me = vpevt; me.is_valid())
         {
-            ImGuiIO& io = ImGui::GetIO();
-            Vector2i mousePos = DisplayServer::get_singleton()->mouse_get_position();
-            Vector2i windowPos{0, 0};
-            if (!(io.ConfigFlags & ImGuiConfigFlags_ViewportsEnable))
-                windowPos = GetContext()->layer->get_window()->get_position();
-
-            me->set_position(Vector2(mousePos.x - windowPos.x - impl->currentSubViewportPos.x,
-                                     mousePos.y - windowPos.y - impl->currentSubViewportPos.y)
+            const Vector2 mousePos = ScreenToImGui(DisplayServer::get_singleton()->mouse_get_position());
+            me->set_position(Vector2(mousePos.x - impl->currentSubViewportPos.x,
+                                     mousePos.y - impl->currentSubViewportPos.y)
                                  .clamp({0, 0}, impl->currentSubViewport->get_size()));
         }
         impl->currentSubViewport->push_input(vpevt, true);

@@ -1,5 +1,6 @@
 #include "Viewports.h"
 #include "Context.h"
+#include "ImGuiLayer.h"
 #include "ImGuiController.h"
 #include <imgui.h>
 
@@ -87,6 +88,7 @@ static void Godot_DestroyWindow(ImGuiViewport* vp)
         IM_DELETE(vd);
         vp->PlatformUserData = nullptr;
         vp->RendererUserData = nullptr;
+        vp->PlatformHandle = nullptr;
     }
 }
 
@@ -105,7 +107,13 @@ static void Godot_SetWindowPos(ImGuiViewport* vp, ImVec2 pos)
 ImVec2 Godot_GetWindowPos(ImGuiViewport* vp)
 {
     Godot_ViewportData* vd = (Godot_ViewportData*)vp->PlatformUserData;
-    return vd->window->get_position();
+    Vector2 pos = vd->window->get_position();
+    if (vp == ImGui::GetMainViewport() && GetContext()->layer)
+    {
+        // the main viewport only covers the game area, which starts after any black bars
+        pos += GetContext()->layer->GetContentOffset();
+    }
+    return pos;
 }
 
 void Godot_SetWindowSize(ImGuiViewport* vp, ImVec2 size)
@@ -144,6 +152,15 @@ void Godot_SetWindowTitle(ImGuiViewport* vp, const char* str)
     vd->window->set_title(String(str));
 }
 
+static ImVec2 Godot_GetWindowFramebufferScale(ImGuiViewport* vp)
+{
+    // Godot reports window positions and sizes in physical pixels on every platform (including
+    // macOS with display/window/dpi/allow_hidpi), so ImGui coordinates already map 1:1 to the
+    // framebuffer. High-DPI screens are handled with ImGuiGD.Scale and the DPI factor instead
+    // (see RebuildFontAtlas in Context.cpp). Returning the screen scale here would scale twice.
+    return {1.0f, 1.0f};
+}
+
 void Viewports::Impl::InitPlatformInterface()
 {
     auto& pio = ImGui::GetPlatformIO();
@@ -158,6 +175,7 @@ void Viewports::Impl::InitPlatformInterface()
     pio.Platform_GetWindowFocus = Godot_GetWindowFocus;
     pio.Platform_GetWindowMinimized = Godot_GetWindowMinimized;
     pio.Platform_SetWindowTitle = Godot_SetWindowTitle;
+    pio.Platform_GetWindowFramebufferScale = Godot_GetWindowFramebufferScale;
 }
 
 void Viewports::Impl::UpdateMonitors()

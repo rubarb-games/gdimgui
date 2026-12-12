@@ -1,5 +1,7 @@
 #include "Context.h"
+#include "ImGuiLayer.h"
 #include "CanvasRenderer.h"
+#include "Textures.h"
 #include "common.h"
 #include <imgui.h>
 
@@ -20,10 +22,10 @@ void SetImeData(ImGuiContext* ctx, ImGuiViewport* vp, ImGuiPlatformImeData* data
     DS->window_set_ime_active(data->WantVisible, windowID);
     if (data->WantVisible)
     {
-        Vector2i pos;
-        pos.x = data->InputPos.x - vp->Pos.x;
-        pos.y = data->InputPos.y - vp->Pos.y + data->InputLineHeight;
-        DS->window_set_ime_position(pos, windowID);
+        Vector2 pos{data->InputPos.x - vp->Pos.x, data->InputPos.y - vp->Pos.y + data->InputLineHeight};
+        if (vp == ImGui::GetMainViewport() && GetContext()->layer)
+            pos = GetContext()->layer->ImGuiToWindow(pos); // black bars / stretch mode `viewport`
+        DS->window_set_ime_position(Vector2i(pos.round()), windowID);
     }
 }
 
@@ -47,6 +49,16 @@ const char* GetClipboardText(ImGuiContext* c)
 }
 } // namespace
 
+// Backend-side teardown required before ImGui::DestroyContext() (asserted since ImGui 1.92).
+static void DestroyImGuiContext()
+{
+    if (!ImGui::GetCurrentContext())
+        return;
+    DestroyAllTextures();
+    ImGui::DestroyPlatformWindows();
+    ImGui::DestroyContext();
+}
+
 Context* GetContext()
 {
     return ctx.get();
@@ -61,12 +73,16 @@ Context::Context(std::unique_ptr<Renderer> r)
     ImGuiIO& io = ImGui::GetIO();
     io.BackendFlags = ImGuiBackendFlags_HasGamepad | ImGuiBackendFlags_HasSetMousePos |
                       ImGuiBackendFlags_HasMouseCursors | ImGuiBackendFlags_RendererHasVtxOffset |
-                      ImGuiBackendFlags_RendererHasViewports;
+                      ImGuiBackendFlags_RendererHasViewports | ImGuiBackendFlags_RendererHasTextures;
+    // All renderers and shaders expect RGBA textures.
+    io.Fonts->TexDesiredFormat = ImTextureFormat_RGBA32;
 
     io.BackendPlatformName = PlatformName;
     io.BackendRendererName = renderer->Name();
 
     ImGuiPlatformIO& pio = ImGui::GetPlatformIO();
+    // Godot's own limit for 2D textures
+    pio.Renderer_TextureMaxWidth = pio.Renderer_TextureMaxHeight = 16384;
     pio.Platform_SetImeDataFn = SetImeData;
     pio.Platform_SetClipboardTextFn = SetClipboardText;
     pio.Platform_GetClipboardTextFn = GetClipboardText;
@@ -76,11 +92,12 @@ Context::Context(std::unique_ptr<Renderer> r)
 
 Context::~Context()
 {
-    if (ImGui::GetCurrentContext())
-        ImGui::DestroyContext();
+    DestroyImGuiContext();
 }
 
-void Init(const Ref<Resource>& cfg)
+// Starts ImGui with defaults. Everything else (fonts, scale, ini file, layer) is configured from
+// script through the ImGuiGD singleton.
+void Init()
 {
     // re-init not allowed
     ERR_FAIL_COND(ctx);
@@ -89,15 +106,9 @@ void Init(const Ref<Resource>& cfg)
     RenderingServer* RS = RenderingServer::get_singleton();
     ProjectSettings* PS = ProjectSettings::get_singleton();
 
-    RendererType rendererType = RendererType::Dummy;
-
-    String rendererName = cfg->get("Renderer");
-    if (rendererName == "Dummy")
-        rendererType = RendererType::Dummy;
-    else if (rendererName == "Canvas")
-        rendererType = RendererType::Canvas;
-    else
-        rendererType = RendererType::RenderingDevice;
+    // RenderingDevice renderer by default; Canvas with the Compatibility (OpenGL) renderer; none when
+    // running headless.
+    RendererType rendererType = RendererType::RenderingDevice;
 
     if (DS->get_name() == "headless")
         rendererType = RendererType::Dummy;
@@ -139,25 +150,9 @@ void Init(const Ref<Resource>& cfg)
     }
 
     ctx = std::make_unique<Context>(std::move(renderer));
-    ctx->scale = cfg->get("Scale");
-
-    String iniFilename = cfg->get("IniFilename");
-    SetIniFilename(iniFilename);
-
-    Array fonts = cfg->get("Fonts");
-    for (int i = 0; i < fonts.size(); ++i)
-    {
-        Ref<Resource> fontres = fonts[i];
-        Ref<FontFile> fontData = fontres->get("FontData");
-        const int fontSize = fontres->get("FontSize");
-        const bool merge = fontres->get("Merge");
-        if (i == 0)
-            AddFont(fontData, fontSize);
-        else
-            AddFont(fontData, fontSize, merge);
-    }
-    if (cfg->get("AddDefaultFont"))
-        AddFontDefault();
+    ctx->scale = 1.0f;
+    SetIniFilename("user://imgui.ini");
+    AddFontDefault();
     RebuildFontAtlas();
 }
 
@@ -176,14 +171,14 @@ void Context::Update(double delta, Vector2 displaySize)
 void Context::Render()
 {
     ImGui::Render();
+    UpdateTextures();
     ImGui::UpdatePlatformWindows();
     renderer->Render();
 }
 
 void Shutdown()
 {
-    if (ImGui::GetCurrentContext())
-        ImGui::DestroyContext();
+    DestroyImGuiContext();
     ctx.reset();
 }
 

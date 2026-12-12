@@ -1,6 +1,9 @@
 #include "RdRenderer.h"
 #include "common.h"
 #include <array>
+#include <unordered_map>
+#include <unordered_set>
+#include <vector>
 #include <godot_cpp/classes/object.hpp>
 #include <godot_cpp/classes/rd_attachment_format.hpp>
 #include <godot_cpp/classes/rd_pipeline_color_blend_state.hpp>
@@ -16,6 +19,7 @@
 #include <godot_cpp/classes/rendering_device.hpp>
 #include <godot_cpp/classes/rendering_server.hpp>
 #include <godot_cpp/classes/resource_loader.hpp>
+#include <godot_cpp/variant/callable_method_pointer.hpp>
 #include <godot_cpp/variant/utility_functions.hpp>
 #include <imgui.h>
 #include <unordered_map>
@@ -94,7 +98,7 @@ void RdRenderer::Impl::SetupBuffers(ImDrawData* drawData)
     godot::PackedByteArray vertBuf;
     vertBuf.resize(vertBufSize);
 
-    for (int i = 0; i < drawData->CmdListsCount; ++i)
+    for (int i = 0; i < drawData->CmdLists.Size; ++i)
     {
         ImDrawList* cmdList = drawData->CmdLists[i];
 
@@ -161,43 +165,47 @@ bool RdRenderer::Init()
 
     TypedArray<RDVertexAttribute> vattrs;
 
-    RDVertexAttribute attr_points;
-    attr_points.set_location(0);
-    attr_points.set_format(RenderingDevice::DATA_FORMAT_R32G32_SFLOAT);
-    attr_points.set_stride(sizeof(ImDrawVert));
-    attr_points.set_offset(0);
+    Ref<RDVertexAttribute> attr_points;
+    attr_points.instantiate();
+    attr_points->set_location(0);
+    attr_points->set_format(RenderingDevice::DATA_FORMAT_R32G32_SFLOAT);
+    attr_points->set_stride(sizeof(ImDrawVert));
+    attr_points->set_offset(0);
 
-    RDVertexAttribute attr_uvs;
-    attr_uvs.set_location(1);
-    attr_uvs.set_format(RenderingDevice::DATA_FORMAT_R32G32_SFLOAT);
-    attr_uvs.set_stride(sizeof(ImDrawVert));
-    attr_uvs.set_offset(sizeof(float) * 2);
+    Ref<RDVertexAttribute> attr_uvs;
+    attr_uvs.instantiate();
+    attr_uvs->set_location(1);
+    attr_uvs->set_format(RenderingDevice::DATA_FORMAT_R32G32_SFLOAT);
+    attr_uvs->set_stride(sizeof(ImDrawVert));
+    attr_uvs->set_offset(sizeof(float) * 2);
 
-    RDVertexAttribute attr_colors;
-    attr_colors.set_location(2);
-    attr_colors.set_format(RenderingDevice::DATA_FORMAT_R8G8B8A8_UNORM);
-    attr_colors.set_stride(sizeof(ImDrawVert));
-    attr_colors.set_offset(sizeof(float) * 4);
+    Ref<RDVertexAttribute> attr_colors;
+    attr_colors.instantiate();
+    attr_colors->set_location(2);
+    attr_colors->set_format(RenderingDevice::DATA_FORMAT_R8G8B8A8_UNORM);
+    attr_colors->set_stride(sizeof(ImDrawVert));
+    attr_colors->set_offset(sizeof(float) * 4);
 
-    vattrs.append(&attr_points);
-    vattrs.append(&attr_uvs);
-    vattrs.append(&attr_colors);
+    vattrs.append(attr_points);
+    vattrs.append(attr_uvs);
+    vattrs.append(attr_colors);
 
     impl->vtxFormat = RD->vertex_format_create(vattrs);
 
-    RDPipelineColorBlendStateAttachment bsa;
-    bsa.set_enable_blend(true);
-    bsa.set_src_color_blend_factor(RenderingDevice::BLEND_FACTOR_SRC_ALPHA);
-    bsa.set_dst_color_blend_factor(RenderingDevice::BLEND_FACTOR_ONE_MINUS_SRC_ALPHA);
-    bsa.set_color_blend_op(RenderingDevice::BLEND_OP_ADD);
-    bsa.set_src_alpha_blend_factor(RenderingDevice::BLEND_FACTOR_ONE);
-    bsa.set_dst_alpha_blend_factor(RenderingDevice::BLEND_FACTOR_ONE_MINUS_SRC_ALPHA);
-    bsa.set_alpha_blend_op(RenderingDevice::BLEND_OP_ADD);
+    Ref<RDPipelineColorBlendStateAttachment> bsa;
+    bsa.instantiate();
+    bsa->set_enable_blend(true);
+    bsa->set_src_color_blend_factor(RenderingDevice::BLEND_FACTOR_SRC_ALPHA);
+    bsa->set_dst_color_blend_factor(RenderingDevice::BLEND_FACTOR_ONE_MINUS_SRC_ALPHA);
+    bsa->set_color_blend_op(RenderingDevice::BLEND_OP_ADD);
+    bsa->set_src_alpha_blend_factor(RenderingDevice::BLEND_FACTOR_ONE);
+    bsa->set_dst_alpha_blend_factor(RenderingDevice::BLEND_FACTOR_ONE_MINUS_SRC_ALPHA);
+    bsa->set_alpha_blend_op(RenderingDevice::BLEND_OP_ADD);
 
     Ref<RDPipelineColorBlendState> blend;
     blend.instantiate();
     blend->set_blend_constant(Color(0.0f, 0.0f, 0.0f, 0.0f));
-    blend->get_attachments().append(&bsa);
+    blend->get_attachments().append(bsa);
 
     Ref<RDPipelineRasterizationState> raster_state;
     raster_state.instantiate();
@@ -226,15 +234,16 @@ bool RdRenderer::Init()
     if (!impl->pipeline.is_valid())
         return false;
 
-    RDSamplerState sampler_state;
-    sampler_state.set_min_filter(RenderingDevice::SAMPLER_FILTER_LINEAR);
-    sampler_state.set_mag_filter(RenderingDevice::SAMPLER_FILTER_LINEAR);
-    sampler_state.set_mip_filter(RenderingDevice::SAMPLER_FILTER_LINEAR);
-    sampler_state.set_repeat_u(RenderingDevice::SAMPLER_REPEAT_MODE_REPEAT);
-    sampler_state.set_repeat_v(RenderingDevice::SAMPLER_REPEAT_MODE_REPEAT);
-    sampler_state.set_repeat_w(RenderingDevice::SAMPLER_REPEAT_MODE_REPEAT);
+    Ref<RDSamplerState> sampler_state;
+    sampler_state.instantiate();
+    sampler_state->set_min_filter(RenderingDevice::SAMPLER_FILTER_LINEAR);
+    sampler_state->set_mag_filter(RenderingDevice::SAMPLER_FILTER_LINEAR);
+    sampler_state->set_mip_filter(RenderingDevice::SAMPLER_FILTER_LINEAR);
+    sampler_state->set_repeat_u(RenderingDevice::SAMPLER_REPEAT_MODE_REPEAT);
+    sampler_state->set_repeat_v(RenderingDevice::SAMPLER_REPEAT_MODE_REPEAT);
+    sampler_state->set_repeat_w(RenderingDevice::SAMPLER_REPEAT_MODE_REPEAT);
 
-    impl->sampler = RD->sampler_create(&sampler_state);
+    impl->sampler = RD->sampler_create(sampler_state);
 
     impl->srcBuffers.resize(3);
     impl->uniforms.resize(1);
@@ -276,7 +285,7 @@ void RdRenderer::Render(RID fb, ImDrawData* drawData)
     // check if our font texture is still valid
     std::erase_if(impl->uniformSets, [RD](const auto& kv) { return !RD->uniform_set_is_valid(kv.second); });
 
-    if (drawData->CmdListsCount > 0)
+    if (drawData->CmdLists.Size > 0)
         impl->SetupBuffers(drawData);
 
     // draw
@@ -290,7 +299,7 @@ void RdRenderer::Render(RID fb, ImDrawData* drawData)
 
     int globalIdxOffset = 0;
     int globalVtxOffset = 0;
-    for (int i = 0; i < drawData->CmdListsCount; ++i)
+    for (int i = 0; i < drawData->CmdLists.Size; ++i)
     {
         ImDrawList* cmdList = drawData->CmdLists[i];
 
@@ -333,15 +342,33 @@ void RdRenderer::Render(RID fb, ImDrawData* drawData)
     RD->draw_list_end();
 }
 
-RdRenderer::~RdRenderer()
+static void FreeRenderingDeviceRIDs(const Array& rids)
 {
     RenderingDevice* RD = RenderingServer::get_singleton()->get_rendering_device();
-    RD->free_rid(impl->shader);
-    RD->free_rid(impl->sampler);
-    if (impl->idxBuffer.is_valid())
-        RD->free_rid(impl->idxBuffer);
-    if (impl->vtxBuffer.is_valid())
-        RD->free_rid(impl->vtxBuffer);
+    for (int i = 0; i < rids.size(); ++i)
+    {
+        const RID rid = rids[i];
+        if (rid.is_valid())
+            RD->free_rid(rid);
+    }
+}
+
+RdRenderer::~RdRenderer()
+{
+    // Pipeline, vertex format and uniform sets depend on the shader and are freed with it.
+    Array rids;
+    rids.append(impl->shader);
+    rids.append(impl->sampler);
+    rids.append(impl->idxBuffer);
+    rids.append(impl->vtxBuffer);
+
+    // With a separate render thread (rendering/driver/threads/thread_model = 2), RenderingDevice
+    // resources may only be freed on that thread.
+    RenderingServer* RS = RenderingServer::get_singleton();
+    if (RS->is_on_render_thread())
+        FreeRenderingDeviceRIDs(rids);
+    else
+        RS->call_on_render_thread(callable_mp_static(&FreeRenderingDeviceRIDs).bind(rids));
 }
 
 void RdRenderer::InitViewport(RID vprid)
@@ -388,12 +415,14 @@ void RdRenderer::Render()
 void RdRenderer::ReplaceTextureRIDs(ImDrawData* drawData)
 {
     const RenderingServer* RS = RenderingServer::get_singleton();
-    for (int i = 0; i < drawData->CmdListsCount; ++i)
+    for (int i = 0; i < drawData->CmdLists.Size; ++i)
     {
         ImDrawList* cmdList = drawData->CmdLists[i];
         for (ImDrawCmd& drawCmd : cmdList->CmdBuffer)
         {
-            drawCmd.TextureId = (ImTextureID)RS->texture_get_rd_texture(make_rid(drawCmd.TextureId)).get_id();
+            // Godot canvas texture RID -> RenderingDevice texture RID
+            drawCmd.TexRef = ImTextureRef(
+                (ImTextureID)RS->texture_get_rd_texture(make_rid(drawCmd.GetTexID())).get_id());
         }
     }
 }

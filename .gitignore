@@ -24,3 +24,9 @@ __pycache__/
 .vscode/
 .vs/
 /build/
+
+# test project
+/test_project/.godot/
+/test_project/results/
+/test_project/override.cfg
+/test_project/addons/

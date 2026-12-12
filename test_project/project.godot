@@ -1,0 +1,18 @@
+; Engine configuration file.
+
+config_version=5
+
+[application]
+
+config/name="gdimgui tests"
+run/main_scene="res://tests/main.tscn"
+config/features=PackedStringArray("4.5")
+
+[autoload]
+
+ImGuiRoot="*res://addons/gdimgui/data/ImGuiRoot.tscn"
+
+[display]
+
+window/size/viewport_width=1280
+window/size/viewport_height=720

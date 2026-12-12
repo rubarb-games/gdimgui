@@ -1,8 +1,5 @@
 #include "Fonts.h"
 
-#include <godot_cpp/classes/image.hpp>
-#include <godot_cpp/classes/image_texture.hpp>
-#include <godot_cpp/classes/texture2d.hpp>
 #include <imgui.h>
 
 #include <filesystem>
@@ -16,8 +13,6 @@ namespace ImGui::Godot {
 
 struct Fonts::Impl
 {
-    Ref<ImageTexture> fontTexture;
-
     struct FontParams
     {
         Ref<FontFile> font;
@@ -27,25 +22,14 @@ struct Fonts::Impl
     };
     std::vector<FontParams> fontConfig;
 
-    void AddFontToAtlas(const FontParams& fp, float scale);
-
-    static ImVector<ImWchar> GetRanges(const Ref<Font>& font)
-    {
-        ImVector<ImWchar> rv;
-        if (!font.is_null())
-        {
-            ImFontGlyphRangesBuilder builder;
-            builder.AddText(font->get_supported_chars().utf8().get_data());
-            builder.BuildRanges(&rv);
-        }
-        return rv;
-    }
+    void AddFontToAtlas(const FontParams& fp);
 
     static void ResetStyle()
     {
         const ImGuiStyle defaultStyle;
         ImGuiStyle& style = ImGui::GetStyle();
 
+        style._MainScale = defaultStyle._MainScale; // accumulated by ScaleAllSizes()
         style.WindowPadding = defaultStyle.WindowPadding;
         style.WindowRounding = defaultStyle.WindowRounding;
         style.WindowMinSize = defaultStyle.WindowMinSize;
@@ -65,7 +49,8 @@ struct Fonts::Impl
         style.GrabRounding = defaultStyle.GrabRounding;
         style.LogSliderDeadzone = defaultStyle.LogSliderDeadzone;
         style.TabRounding = defaultStyle.TabRounding;
-        style.TabMinWidthForCloseButton = defaultStyle.TabMinWidthForCloseButton;
+        style.TabCloseButtonMinWidthSelected = defaultStyle.TabCloseButtonMinWidthSelected;
+        style.TabCloseButtonMinWidthUnselected = defaultStyle.TabCloseButtonMinWidthUnselected;
         style.SeparatorTextPadding = defaultStyle.SeparatorTextPadding;
 #if IMGUI_VERSION_NUM >= 18980
         style.DockingSeparatorSize = defaultStyle.DockingSeparatorSize;
@@ -76,45 +61,39 @@ struct Fonts::Impl
     }
 };
 
-void Fonts::Impl::AddFontToAtlas(const FontParams& fp, float scale)
+void Fonts::Impl::AddFontToAtlas(const FontParams& fp)
 {
     auto& io = ImGui::GetIO();
-    const int fontSize = fp.fontSize * scale;
     ImFontConfig fc;
+    fc.MergeMode = fp.merge;
 
-    if (fp.merge)
-        fc.MergeMode = 1;
-
+    // Since Dear ImGui 1.92 fonts are scalable: glyphs are rasterized on demand at whatever size is
+    // in use, so fonts are added once at their base size. The global scale is applied through
+    // style.FontScaleMain in RebuildFontAtlas().
     if (fp.font.is_null())
     {
-        // default font
-        fc = {};
-        fc.SizePixels = fontSize;
-        fc.OversampleH = 1;
-        fc.OversampleV = 1;
-        fc.PixelSnapH = true;
+        fc.SizePixels = static_cast<float>(fp.fontSize);
         io.Fonts->AddFontDefault(&fc);
-    }
-    else
-    {
-        fs::path fontpath = (fp.font->get_path().utf8().get_data());
-
-        // no std::format in Clang 14
-        std::string fontdesc = fontpath.filename().string() + ", "s + std::to_string(fontSize) + "px";
-        if (fontdesc.length() > 39)
-            fontdesc.resize(39);
-        std::copy(fontdesc.begin(), fontdesc.end(), fc.Name);
-        fc.Name[fontdesc.length()] = '\0';
-
-        const int64_t len = fp.font->get_data().size();
-        // let ImGui manage this memory
-        void* p = ImGui::MemAlloc(len);
-        memcpy(p, fp.font->get_data().ptr(), len);
-        io.Fonts->AddFontFromMemoryTTF(p, len, fontSize, &fc, fp.ranges.Data);
+        return;
     }
 
-    if (fp.merge)
-        io.Fonts->Build();
+    fs::path fontpath = (fp.font->get_path().utf8().get_data());
+
+    // no std::format in Clang 14
+    std::string fontdesc = fontpath.filename().string() + ", "s + std::to_string(fp.fontSize) + "px";
+    if (fontdesc.length() > sizeof(fc.Name) - 1)
+        fontdesc.resize(sizeof(fc.Name) - 1);
+    std::copy(fontdesc.begin(), fontdesc.end(), fc.Name);
+    fc.Name[fontdesc.length()] = '\0';
+
+    const int64_t len = fp.font->get_data().size();
+    // let ImGui manage this memory
+    void* p = ImGui::MemAlloc(len);
+    memcpy(p, fp.font->get_data().ptr(), len);
+    // Glyph ranges are optional now: without them every glyph in the font is available. When given,
+    // they still restrict which glyphs this font provides (useful when merging fonts).
+    io.Fonts->AddFontFromMemoryTTF(
+        p, static_cast<int>(len), static_cast<float>(fp.fontSize), &fc, fp.ranges.empty() ? nullptr : fp.ranges.Data);
 }
 
 Fonts::Fonts() : impl(std::make_unique<Impl>())
@@ -127,16 +106,19 @@ Fonts::~Fonts()
 
 void Fonts::Reset()
 {
-    ImGuiIO& io = ImGui::GetIO();
-    io.Fonts->Clear();
-    io.FontDefault = nullptr;
+    // Only forget the font list. The atlas itself is replaced by the next RebuildFontAtlas(), so
+    // this is safe to call at any time (including mid-frame).
+    ImGui::GetIO().FontDefault = nullptr;
     impl->fontConfig.clear();
 }
 
 void Fonts::Add(Ref<FontFile> fontData, int fontSize, bool merge, const ImVector<ImWchar>& glyphRanges)
 {
-    impl->fontConfig.push_back(
-        {fontData, fontSize, merge, glyphRanges.size() > 0 ? glyphRanges : Impl::GetRanges(fontData)});
+    Impl::FontParams fp{fontData, fontSize, merge, glyphRanges};
+    // ImGui keeps a pointer to the ranges, so they must be zero-terminated and outlive the font.
+    if (!fp.ranges.empty() && fp.ranges.back() != 0)
+        fp.ranges.push_back(0);
+    impl->fontConfig.push_back(std::move(fp));
 }
 
 void Fonts::RebuildFontAtlas(float scale)
@@ -157,27 +139,11 @@ void Fonts::RebuildFontAtlas(float scale)
     }
     io.Fonts->Clear();
 
+    // The backend uploads the atlas on demand (see Textures.cpp); no explicit build step is needed.
     for (const auto& fp : impl->fontConfig)
     {
-        impl->AddFontToAtlas(fp, scale);
+        impl->AddFontToAtlas(fp);
     }
-
-    uint8_t* pixelData;
-    int width;
-    int height;
-    int bytesPerPixel;
-    io.Fonts->GetTexDataAsRGBA32(&pixelData, &width, &height, &bytesPerPixel);
-
-    PackedByteArray pixels;
-    pixels.resize(width * height * bytesPerPixel);
-    memcpy(pixels.ptrw(), pixelData, pixels.size());
-
-    Ref<godot::Image> img = Image::create_from_data(width, height, false, Image::FORMAT_RGBA8, pixels);
-    Ref<ImageTexture> imgtex = ImageTexture::create_from_image(img);
-    impl->fontTexture = imgtex;
-
-    io.Fonts->SetTexID((ImTextureID)impl->fontTexture->get_rid().get_id());
-    io.Fonts->ClearTexData();
 
     if (fontIndex != -1 && fontIndex < io.Fonts->Fonts.Size)
     {
@@ -185,7 +151,9 @@ void Fonts::RebuildFontAtlas(float scale)
     }
 
     Impl::ResetStyle();
-    ImGui::GetStyle().ScaleAllSizes(scale);
+    ImGuiStyle& style = ImGui::GetStyle();
+    style.ScaleAllSizes(scale);
+    style.FontScaleMain = scale;
 }
 
 } // namespace ImGui::Godot

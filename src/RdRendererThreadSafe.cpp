@@ -5,6 +5,7 @@
 #include <godot_cpp/classes/rendering_server.hpp>
 #include <godot_cpp/variant/utility_functions.hpp>
 #include <mutex>
+#include <vector>
 
 using namespace godot;
 
@@ -16,10 +17,8 @@ struct RdRendererThreadSafe::Impl
     {
         ClonedDrawData(ImDrawData* drawData)
         {
-            static_assert(sizeof(ImDrawData) == 64);
             data = IM_NEW(ImDrawData);
             data->Valid = drawData->Valid;
-            data->CmdListsCount = drawData->CmdListsCount;
             data->TotalIdxCount = drawData->TotalIdxCount;
             data->TotalVtxCount = drawData->TotalVtxCount;
             data->CmdLists = {};
@@ -28,9 +27,17 @@ struct RdRendererThreadSafe::Impl
             data->FramebufferScale = drawData->FramebufferScale;
             data->OwnerViewport = drawData->OwnerViewport;
 
+            // Textures were already created/updated on the main thread (see Textures.cpp). The render
+            // thread must not touch ImTextureData, which the font atlas may modify at any time.
+            data->Textures = nullptr;
+
             for (int i = 0; i < drawData->CmdLists.Size; ++i)
             {
-                data->CmdLists.push_back(drawData->CmdLists[i]->CloneOutput());
+                ImDrawList* cmdList = drawData->CmdLists[i]->CloneOutput();
+                // Resolve texture references to plain IDs now, while we are on the main thread.
+                for (ImDrawCmd& cmd : cmdList->CmdBuffer)
+                    cmd.TexRef = ImTextureRef(cmd.GetTexID());
+                data->CmdLists.push_back(cmdList);
             }
         }
 

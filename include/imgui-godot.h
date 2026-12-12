@@ -1,6 +1,8 @@
 #pragma once
 #include <imgui.h>
 
+#include <algorithm>
+
 #ifndef IMGUI_HAS_VIEWPORT
 #error use ImGui docking branch
 #endif
@@ -180,7 +182,7 @@ inline void SyncImGuiPtrs()
 inline ImTextureID BindTexture(Texture2D* tex)
 {
     ERR_FAIL_COND_V(!tex, 0);
-    return reinterpret_cast<ImTextureID>(tex->get_rid().get_id());
+    return static_cast<ImTextureID>(tex->get_rid().get_id());
 }
 #endif
 
@@ -697,17 +699,38 @@ inline bool SubViewport(SubViewport* svp)
     return ImGui::Godot::detail::ImGuiGD->call(sn, svp);
 }
 
+namespace detail {
+// ImGui 1.91.9 removed tint/border parameters from Image(): tint moved to ImageWithBg(), the border to
+// ImGuiStyleVar_ImageBorderSize + ImGuiCol_Border. Keep the old helper signatures working.
+inline void ImageTinted(ImTextureID tex, const Vector2& size, const Vector2& uv0, const Vector2& uv1,
+                        const Color& tint_col, const Color& border_col)
+{
+    const bool border = border_col.a > 0.0f;
+    if (border)
+    {
+        ImGui::PushStyleVar(ImGuiStyleVar_ImageBorderSize, std::max(1.0f, ImGui::GetStyle().ImageBorderSize));
+        ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(border_col.r, border_col.g, border_col.b, border_col.a));
+    }
+    ImGui::ImageWithBg(tex, size, uv0, uv1, ImVec4(0, 0, 0, 0), ImVec4(tint_col.r, tint_col.g, tint_col.b, tint_col.a));
+    if (border)
+    {
+        ImGui::PopStyleColor();
+        ImGui::PopStyleVar();
+    }
+}
+} // namespace detail
+
 inline void Image(Texture2D* tex, const Vector2& size, const Vector2& uv0 = {0, 0}, const Vector2& uv1 = {1, 1},
                   const Color& tint_col = {1, 1, 1, 1}, const Color& border_col = {0, 0, 0, 0})
 {
-    ImGui::Image(ImGui::Godot::BindTexture(tex), size, uv0, uv1, tint_col, border_col);
+    detail::ImageTinted(ImGui::Godot::BindTexture(tex), size, uv0, uv1, tint_col, border_col);
 }
 
 inline void Image(const Ref<Texture2D>& tex, const Vector2& size, const Vector2& uv0 = {0, 0},
                   const Vector2& uv1 = {1, 1}, const Color& tint_col = {1, 1, 1, 1},
                   const Color& border_col = {0, 0, 0, 0})
 {
-    ImGui::Image(ImGui::Godot::BindTexture(tex.ptr()), size, uv0, uv1, tint_col, border_col);
+    detail::ImageTinted(ImGui::Godot::BindTexture(tex.ptr()), size, uv0, uv1, tint_col, border_col);
 }
 
 inline void Image(AtlasTexture* tex, const Vector2& size, const Color& tint_col = {1, 1, 1, 1},
@@ -715,7 +738,7 @@ inline void Image(AtlasTexture* tex, const Vector2& size, const Color& tint_col 
 {
     ImVec2 uv0, uv1;
     ImGui::Godot::detail::GetAtlasUVs(tex, uv0, uv1);
-    ImGui::Image(ImGui::Godot::BindTexture(tex), size, uv0, uv1, tint_col, border_col);
+    detail::ImageTinted(ImGui::Godot::BindTexture(tex), size, uv0, uv1, tint_col, border_col);
 }
 
 inline void Image(const Ref<AtlasTexture>& tex, const Vector2& size, const Color& tint_col = {1, 1, 1, 1},
@@ -723,7 +746,7 @@ inline void Image(const Ref<AtlasTexture>& tex, const Vector2& size, const Color
 {
     ImVec2 uv0, uv1;
     ImGui::Godot::detail::GetAtlasUVs(tex.ptr(), uv0, uv1);
-    ImGui::Image(ImGui::Godot::BindTexture(tex.ptr()), size, uv0, uv1, tint_col, border_col);
+    detail::ImageTinted(ImGui::Godot::BindTexture(tex.ptr()), size, uv0, uv1, tint_col, border_col);
 }
 
 inline bool ImageButton(const char* str_id, Texture2D* tex, const Vector2& size, const Vector2& uv0 = {0, 0},

@@ -27,7 +27,9 @@ void ImGuiController::Impl::CheckContentScale() const
 {
     if (window->get_content_scale_mode() == Window::CONTENT_SCALE_MODE_VIEWPORT)
     {
-        UtilityFunctions::printerr("imgui-godot: scale mode `viewport` is unsupported");
+        UtilityFunctions::print_verbose(
+            "imgui-godot: with stretch mode `viewport`, ImGui is rendered at the base resolution and scaled "
+            "like the game; use `canvas_items` for sharp ImGui");
     }
 }
 
@@ -62,33 +64,7 @@ void ImGuiController::_enter_tree()
 
     impl->CheckContentScale();
 
-    ResourceLoader* RL = ResourceLoader::get_singleton();
-    String cfgPath = ProjectSettings::get_singleton()->get_setting("addons/imgui/config", String());
-    Ref<Resource> cfg;
-    if (RL->exists(cfgPath))
-    {
-        cfg = RL->load(cfgPath);
-        float scale = cfg->get("Scale");
-        bool cfgok = scale > 0.0f;
-
-        if (!cfgok)
-        {
-            UtilityFunctions::push_error("imgui-godot: config not a valid ImGuiConfig resource: " + cfgPath);
-            cfg = Variant();
-        }
-    }
-    else if (cfgPath.length() > 0)
-    {
-        UtilityFunctions::push_error("imgui-godot: config does not exist: " + cfgPath);
-    }
-
-    if (cfg.is_null())
-    {
-        Ref<GDScript> script = RL->load("res://addons/gdimgui/scripts/ImGuiConfig.gd");
-        cfg = script->new_();
-    }
-
-    ImGui::Godot::Init(cfg);
+    ImGui::Godot::Init();
 
     impl->helper = memnew(ImGuiControllerHelper);
     add_child(impl->helper);

@@ -35,6 +35,7 @@ type_map = {
     "ImS64": "int64_t",
     "ImS8": "int8_t",
     "ImTextureID": "Ref<Texture2D>",
+    "ImTextureRef": "Ref<Texture2D>",
     "ImU16": "uint16_t",
     "ImU32": "Color",
     "ImU8": "uint8_t",
@@ -111,6 +112,7 @@ exclude_props = (
     "MouseClickedCount",
     "MouseClickedLastCount",
     "MouseReleased",
+    "MouseReleasedTime",
     "MouseDownOwned",
     "MouseDownOwnedUnlessPopupClose",
     "MouseDownDuration",
@@ -253,7 +255,10 @@ class Param:
         elif self.gdtype == "Vector2":
             return f"{{static_cast<float>({self.name}.x), static_cast<float>({self.name}.y)}}"
         elif self.gdtype == "Ref<Texture2D>":
-            return f"(ImTextureID){self.name}->get_rid().get_id()"
+            texid = f"({self.name}.is_valid() ? (ImTextureID){self.name}->get_rid().get_id() : ImTextureID(0))"
+            if self.orig_type == "ImTextureRef":
+                return f"ImTextureRef{{nullptr, {texid}}}"
+            return texid
         elif self.gdtype == "Color":
             if self.orig_type == "ImU32":
                 return f"{self.name}.to_abgr32()"
@@ -366,8 +371,14 @@ class Function:
 class Property:
     variant_types = {
         "float": "FLOAT",
+        "real_t": "FLOAT",
+        "double": "FLOAT",
         "Vector2": "VECTOR2",
         "bool": "BOOL",
+        "Color": "COLOR",
+        "String": "STRING",
+        "Array": "ARRAY",
+        "PackedColorArray": "PACKED_COLOR_ARRAY",
     }
 
     array_types = {
@@ -381,14 +392,14 @@ class Property:
         self.is_internal = j.get("is_internal", False)
         self.orig_type = j["type"]["declaration"]
         self.valid = False
-        if self.is_internal:
+        if self.is_internal or is_obsolete(j):
             return
         if self.name in exclude_props:
             return
         self.gdtype = type_map.get(self.orig_type, None)
         if self.is_array:
             self.array_type, self.array_size = self.orig_type[:-1].split("[")
-            self.gdtype = Property.array_types[self.array_type]
+            self.gdtype = Property.array_types.get(self.array_type)
         if self.gdtype == "String":
             self.gdtype = None
         try:

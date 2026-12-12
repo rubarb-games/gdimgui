@@ -9,7 +9,7 @@ gdimgui build script.
 One invocation:
   1. generates the C API (dear_bindings) and the Godot bindings (scripts/gds_bindings.py) into gen/,
   2. compiles godot-cpp, Dear ImGui and src/ into addon/gdimgui/bin/,
-  3. copies everything else the addon needs (plugin.cfg, .gdextension, scripts, scenes, shader,
+  3. copies everything else the addon needs (.gdextension, scripts, scenes, shader,
      headers, licenses) into addon/gdimgui/.
 
 addon/gdimgui is then a complete Godot addon: copy it to <your project>/addons/gdimgui.
@@ -34,8 +34,13 @@ except ImportError:
     print(f"Python module 'ply' is missing for {sys.executable}. Run: pip install -r requirements.txt")
     Exit(1)
 
+# Oldest Godot version the addon supports. godot-cpp compiles against that version's API, and the
+# result also runs on every newer Godot 4.x. Override with e.g. `scons api_version=4.6`.
+DEFAULT_API_VERSION = "4.5"
+api_version = ARGUMENTS.get("api_version", DEFAULT_API_VERSION)
+
 # godot-cpp parses the common options (platform, target, arch, ...) and builds its own library.
-godot_env = SConscript("thirdparty/godot-cpp/SConstruct")
+godot_env = SConscript("thirdparty/godot-cpp/SConstruct", exports=["api_version"])
 env = godot_env.Clone()
 
 # --------------------------------------------------------------------------------------------
@@ -96,11 +101,29 @@ library = env.SharedLibrary(lib_path, source=objects, no_import_lib=True)
 # --------------------------------------------------------------------------------------------
 addon_files = []
 
+GDEXTENSION_TEMPLATE = os.path.join("addon_template", f"{ADDON_NAME}.gdextension.in")
+
 for dirpath, _, filenames in os.walk("addon_template"):
     for fn in filenames:
         src = os.path.join(dirpath, fn)
+        if src == GDEXTENSION_TEMPLATE:
+            continue
         rel = os.path.relpath(src, "addon_template")
         addon_files += env.InstallAs(os.path.join(ADDON_DIR, rel), src)
+
+
+def write_gdextension(target, source, env):
+    text = open(str(source[0]), encoding="utf-8").read()
+    with open(str(target[0]), "w", encoding="utf-8") as f:
+        f.write(text.replace("@API_VERSION@", env["GDIMGUI_API_VERSION"]))
+
+
+addon_files += env.Command(
+    os.path.join(ADDON_DIR, f"{ADDON_NAME}.gdextension"),
+    [GDEXTENSION_TEMPLATE, Value(api_version)],
+    write_gdextension,
+    GDIMGUI_API_VERSION=api_version,
+)
 
 # Headers for C++ projects that want to talk to gdimgui directly (see include/imgui-godot.h).
 for header in Glob("include/*.h"):

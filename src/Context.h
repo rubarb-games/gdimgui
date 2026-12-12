@@ -63,7 +63,7 @@ struct Context
 
 Context* GetContext();
 
-void Init(const Ref<Resource>& config);
+void Init();
 void Shutdown();
 void Connect(const Callable& callable);
 void ResetFonts();

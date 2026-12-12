@@ -37,6 +37,9 @@ public:
     void _SetScale(real_t scale);
     real_t _GetScale();
 
+    void _SetLayer(int layer);
+    int _GetLayer();
+
     void SetMainViewport(Viewport* vp);
     void SetIniFilename(String fn);
 

@@ -23,6 +23,9 @@ struct ImGuiLayer::Impl
     Vector2i subViewportSize{0, 0};
     RID canvasItem;
     Transform2D finalTransform{1.f, 0.f, 0.f, 1.f, 0.f, 0.f}; // identity
+    Rect2 visibleRect;
+    Vector2 contentOffset{0, 0}; // window pixels
+    Vector2 contentScale{1, 1};  // ImGui units per window pixel
     bool visible = true;
     Viewport* parentViewport = nullptr;
 
@@ -109,17 +112,50 @@ void ImGuiLayer::_input(const Ref<InputEvent>& event)
 Vector2i ImGuiLayer::UpdateViewport()
 {
     Vector2i vpSize;
+    Transform2D ft;
+    Rect2 drawRect;          // where the ImGui image goes, in this CanvasLayer's coordinates
+    Transform2D drawXform{}; // identity
+
     if (Window* w = Object::cast_to<Window>(impl->parentViewport))
-        vpSize = w->get_size();
+    {
+        // The window shows the game image at ft.origin (after any black bars), scaled by ft. Anything
+        // drawn by this CanvasLayer ends up inside that image, so ImGui covers exactly the visible
+        // game area: nothing can be drawn on the black bars.
+        ft = w->get_final_transform();
+        const Rect2 visible = w->get_visible_rect();
+        const Vector2 shown = visible.size * ft.get_scale(); // window pixels
+
+        if (w->get_content_scale_mode() == Window::CONTENT_SCALE_MODE_VIEWPORT)
+        {
+            // The game renders at its base resolution and is scaled afterwards; ImGui has to be too.
+            vpSize = Vector2i(visible.size.round());
+        }
+        else
+        {
+            // disabled / canvas_items: the image has window resolution, so ImGui stays 1:1 and sharp.
+            vpSize = Vector2i(shown.round());
+        }
+        vpSize = vpSize.max(Vector2i(1, 1));
+
+        impl->contentOffset = ft.get_origin();
+        impl->contentScale = {shown.x > 0 ? vpSize.x / shown.x : 1.0f, shown.y > 0 ? vpSize.y / shown.y : 1.0f};
+        drawRect = visible;
+        impl->visibleRect = visible;
+    }
     else
+    {
+        // ImGui inside a SubViewport (SetMainViewport): fill the SubViewport.
         vpSize = Object::cast_to<SubViewport>(impl->parentViewport)->get_size();
+        ft = impl->parentViewport->get_final_transform();
+        impl->contentOffset = {0, 0};
+        impl->contentScale = {1, 1};
+        drawRect = Rect2(0, 0, vpSize.x, vpSize.y);
+        drawXform = ft.affine_inverse();
+    }
 
     if (impl->visible)
     {
-        const Transform2D ft = impl->parentViewport->get_final_transform();
-
-        if (impl->subViewportSize != vpSize ||
-            impl->finalTransform != ft
+        if (impl->subViewportSize != vpSize || impl->finalTransform != ft
 #ifdef DEBUG_ENABLED
             // force redraw on every frame in editor
             || Engine::get_singleton()->is_editor_hint()
@@ -131,17 +167,30 @@ Vector2i ImGuiLayer::UpdateViewport()
             impl->finalTransform = ft;
 
             RenderingServer* RS = RenderingServer::get_singleton();
-            RS->viewport_set_size(impl->subViewportRid, impl->subViewportSize.x, impl->subViewportSize.y);
+            RS->viewport_set_size(impl->subViewportRid, vpSize.x, vpSize.y);
             const RID vptex = RS->viewport_get_texture(impl->subViewportRid);
             RS->canvas_item_clear(impl->canvasItem);
-            RS->canvas_item_set_transform(impl->canvasItem, ft.affine_inverse());
-            RS->canvas_item_add_texture_rect(impl->canvasItem,
-                                             Rect2(0, 0, impl->subViewportSize.x, impl->subViewportSize.y),
-                                             vptex);
+            RS->canvas_item_set_transform(impl->canvasItem, drawXform);
+            RS->canvas_item_add_texture_rect(impl->canvasItem, drawRect, vptex);
         }
     }
 
     return vpSize;
+}
+
+Vector2 ImGuiLayer::WindowToImGui(const Vector2& windowPos) const
+{
+    return (windowPos - impl->contentOffset) * impl->contentScale;
+}
+
+Vector2 ImGuiLayer::ImGuiToWindow(const Vector2& imguiPos) const
+{
+    return imguiPos / impl->contentScale + impl->contentOffset;
+}
+
+Vector2 ImGuiLayer::GetContentOffset() const
+{
+    return impl->contentOffset;
 }
 
 } // namespace ImGui::Godot
