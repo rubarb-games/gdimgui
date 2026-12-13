@@ -90,19 +90,32 @@ jobs:
           version="${GITHUB_REF_NAME}"
           if [[ "${GITHUB_REF_TYPE}" != "tag" ]]; then version="dev-${GITHUB_SHA::7}"; fi
           zip_name="gdimgui-${version}.zip"
+
+          # Checksums of every addon file, shipped inside the zip.
+          # Verify with: cd addons/gdimgui && sha256sum -c SHA256SUMS  (macOS: shasum -a 256 -c SHA256SUMS)
+          (cd addons/gdimgui && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)
+          cat addons/gdimgui/SHA256SUMS
+
           # The zip contains addons/gdimgui/..., so it can be extracted straight into a Godot project.
           zip -r "${zip_name}" addons
+          # The zip's own checksum can't be inside it, so it's published next to it.
+          sha256sum "${zip_name}" > "${zip_name}.sha256"
+          cat "${zip_name}.sha256"
           echo "name=${zip_name}" >> "$GITHUB_OUTPUT"
 
       - uses: actions/upload-artifact@v4
         with:
           name: gdimgui-addon
-          path: ${{ steps.zip.outputs.name }}
+          path: |
+            ${{ steps.zip.outputs.name }}
+            ${{ steps.zip.outputs.name }}.sha256
 
       - name: Publish GitHub release
         if: github.ref_type == 'tag'
         uses: softprops/action-gh-release@v2
         with:
-          files: ${{ steps.zip.outputs.name }}
+          files: |
+            ${{ steps.zip.outputs.name }}
+            ${{ steps.zip.outputs.name }}.sha256
           generate_release_notes: true
           prerelease: ${{ contains(github.ref_name, '-') }}

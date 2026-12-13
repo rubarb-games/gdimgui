@@ -170,6 +170,13 @@ Push a tag such as `v0.1.0`. `release.yml` builds debug and release libraries fo
 and macOS, merges them into one addon folder and attaches `gdimgui-v0.1.0.zip` to a GitHub release.
 Running the workflow manually produces the same zip as a workflow artifact.
 
+Checksums (SHA-256):
+
+- `addons/gdimgui/SHA256SUMS` inside the zip covers every addon file:
+  `cd addons/gdimgui && sha256sum -c SHA256SUMS` (macOS: `shasum -a 256 -c SHA256SUMS`).
+- `gdimgui-v0.1.0.zip.sha256`, attached next to the zip, covers the zip itself:
+  `sha256sum -c gdimgui-v0.1.0.zip.sha256`.
+
 ## Upgrading Dear ImGui
 
 Update ImGui and dear_bindings together. dear_bindings tags name the ImGui version they support,
