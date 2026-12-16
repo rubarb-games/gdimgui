@@ -77,6 +77,8 @@ exclude_funcs = (
     "ImGui_GetCurrentContext",
     "ImGui_GetIDStr",
     "ImGui_GetKeyIndex",
+    "ImGui_InputTextEx",  # same GDScript signature as InputText
+    "ImGui_InputTextWithHintEx",  # same GDScript signature as InputTextWithHint
     "ImGui_NewFrame",
     "ImGui_Render",
     "ImGui_RenderPlatformWindowsDefault",
@@ -134,6 +136,10 @@ array_types = {
 }
 
 non_bitfield_enums = []
+
+# optional callback params (and the user data pointer following them) are not
+# exposed to GDScript; nullptr is passed instead
+implied_callback_types = ("ImGuiInputTextCallback", "ImGuiSizeCallback")
 
 
 def is_obsolete(j):
@@ -200,6 +206,7 @@ class ReturnType:
 class Param:
     def __init__(self, j):
         self.name = j["name"]
+        self.implied = False
         self.is_array = (
             j["is_array"] or self.name == "values"
         )  # HACK: because is_array not set
@@ -302,6 +309,14 @@ class Function:
         for p in self.params:
             if p.is_varargs or p.orig_type == "va_list":
                 self.params.remove(p)
+        for i, p in enumerate(self.params):
+            if p.orig_type in implied_callback_types and p.dv == "NULL":
+                p.implied = True
+                if i + 1 < len(self.params):
+                    nxt = self.params[i + 1]
+                    if nxt.orig_type == "void*" and nxt.dv is not None:
+                        nxt.implied = True
+        self.gd_params = [p for p in self.params if not p.implied]
 
         self.valid = (
             self.rt.gdtype is not None
@@ -315,7 +330,7 @@ class Function:
         )
 
         if self.valid:
-            for p in self.params:
+            for p in self.gd_params:
                 if p.gdtype is None:
                     self.valid = False
 
@@ -324,7 +339,7 @@ class Function:
 
     def gen_decl(self):
         return [
-            f'static {self.rt.gdtype} {self.name}({", ".join(p.gen_decl() for p in self.params)});'
+            f'static {self.rt.gdtype} {self.name}({", ".join(p.gen_decl() for p in self.gd_params)});'
         ]
 
     def gen_def(self):
@@ -333,7 +348,7 @@ class Function:
         if fname == "ImGui_Text":
             safe_fmt = False
             fname = "ImGui_TextUnformatted"  # do your own formatting
-        fcall = f'::{fname}({", ".join(p.gen_arg(safe_fmt) for p in self.params)})'
+        fcall = f'::{fname}({", ".join("nullptr" if p.implied else p.gen_arg(safe_fmt) for p in self.params)})'
         if self.rt.gdtype in ("Vector2", "Color"):
             fcall = f"To{self.rt.gdtype}({fcall})"
         elif self.rt.orig_type in ["ImFont*"]:
@@ -341,7 +356,7 @@ class Function:
         elif self.rt.gdtype in non_bitfield_enums:
             fcall = f"static_cast<{self.rt.gdtype}>({fcall})"
 
-        rv = f'{self.rt.gdtype} ImGui::{self.name}({", ".join(p.gen_def() for p in self.params)}) {{'
+        rv = f'{self.rt.gdtype} ImGui::{self.name}({", ".join(p.gen_def() for p in self.gd_params)}) {{'
 
         if self.rt.is_struct:
             rv += f"{self.rt.gdtype} rv;"
@@ -358,10 +373,10 @@ class Function:
 
     def gen_bindings(self):
         rv = f'ClassDB::bind_static_method("ImGui", D_METHOD("{self.name}"'
-        for p in self.params:
+        for p in self.gd_params:
             rv += f', "{p.name}"'
         rv += f"), &ImGui::{self.name}"
-        for p in self.params:
+        for p in self.gd_params:
             if p.dv is not None:
                 rv += f", DEFVAL({p.dv})"
         rv += ");"
